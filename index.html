@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>بدفهمی‌یاب — عددهای صحیح</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><span>🔍 بدفهمی‌یاب</span><small>ریاضی هفتم — عددهای صحیح</small></header>
+<main id="app"></main>
+<script src="config.js"></script>
+<script src="items.js"></script>
+<script src="common.js"></script>
+<script>
+const app = document.getElementById('app');
+let S = { student: null, form: 'A', order: [], i: 0, answers: {}, optOrder: {} };
+
+function viewLogin(msg) {
+  app.innerHTML = `
+  <div class="card">
+    <h2>ورود</h2>
+    <p class="muted">این آزمون ۲۲ سؤال دارد و حدود ۲۰ دقیقه طول می‌کشد. نمره ندارد؛ هدفش پیدا کردن اشتباه‌های فکری است تا بتوانی برطرفشان کنی.</p>
+    <label>کد کلاس</label><input id="cls" autocomplete="off">
+    <label>شمارهٔ تو در کلاس</label><input id="num" inputmode="numeric" autocomplete="off">
+    <label>رمز</label><input id="pin" inputmode="numeric" type="password" autocomplete="off">
+    <div class="row"><button id="go">ورود و شروع</button></div>
+    <div class="err" id="err">${msg ? esc(msg) : ''}</div>
+  </div>`;
+  document.getElementById('go').onclick = async () => {
+    const b = document.getElementById('go'); b.disabled = true;
+    const data = { cls: EN(cls.value), num: EN(num.value), pin: EN(pin.value) };
+    try {
+      const r = await api('login', data);
+      S.student = Object.assign(data, { name: r.name });
+      S.form = r.form || 'A';
+      start();
+    } catch (e) { document.getElementById('err').textContent = e.message; b.disabled = false; }
+  };
+}
+
+function start() {
+  S.order = shuffle(FORMS[S.form]); S.i = 0; S.answers = {}; S.optOrder = {};
+  S.order.forEach(id => S.optOrder[id] = shuffle([0, 1, 2, 3]));
+  viewQuestion();
+}
+
+function viewQuestion() {
+  const id = S.order[S.i], it = ITEM_BY_ID[id], n = S.order.length;
+  const chosen = S.answers[id];
+  app.innerHTML = `
+  <div class="card">
+    <div class="progress"><div style="width:${(S.i / n) * 100}%"></div></div>
+    <div class="muted">سؤال ${FA(S.i + 1)} از ${FA(n)} — ${esc(S.student.name)}</div>
+    <div class="stem">${esc(it.stem)}</div>
+    ${S.optOrder[id].map(k => `<button class="opt ${chosen === k ? 'sel' : ''}" data-k="${k}">${esc(it.options[k].text)}</button>`).join('')}
+    <div class="row">
+      <button id="next" ${chosen === undefined ? 'disabled' : ''}>${S.i === n - 1 ? 'پایان و دیدن نتیجه' : 'سؤال بعد'}</button>
+      ${S.i > 0 ? '<button class="secondary" id="prev">قبلی</button>' : ''}
+    </div>
+    <div class="err" id="err"></div>
+  </div>`;
+  app.querySelectorAll('.opt').forEach(b => b.onclick = () => { S.answers[id] = +b.dataset.k; viewQuestion(); });
+  document.getElementById('next').onclick = () => { if (S.i < n - 1) { S.i++; viewQuestion(); } else submit(); };
+  const p = document.getElementById('prev'); if (p) p.onclick = () => { S.i--; viewQuestion(); };
+}
+
+async function submit() {
+  const tags = {}; Object.keys(S.answers).forEach(id => tags[id] = ITEM_BY_ID[id].options[S.answers[id]].tag);
+  const diag = diagnose(tags);
+  const correct = Object.values(tags).filter(t => t === 'OK').length;
+  const btn = document.getElementById('next'); btn.disabled = true; btn.textContent = 'در حال ثبت…';
+  try {
+    await api('submit', Object.assign({}, S.student, { form: S.form, tags, diag, correct, total: S.order.length }));
+  } catch (e) {
+    document.getElementById('err').textContent = 'ثبت نشد: ' + e.message + ' — دوباره امتحان کن.';
+    btn.disabled = false; btn.textContent = 'پایان و دیدن نتیجه'; return;
+  }
+  viewResult(diag, correct);
+}
+
+function viewResult(diag, correct) {
+  const D = MISCONCEPTIONS.filter(m => diag[m.code] === 'D'), P = MISCONCEPTIONS.filter(m => diag[m.code] === 'P');
+  const block = (m, cls) => `
+    <div class="mc ${cls}">
+      <h3>${esc(m.title)} ${cls ? '<span class="badge b-warn">احتمالی</span>' : '<span class="badge b-bad">تشخیص داده شد</span>'}</h3>
+      <div class="muted">نمونهٔ این اشتباه: ${esc(m.wrong)}</div>
+      <p><span class="k">🤔 فکر کن:</span> ${esc(m.conflict)}</p>
+      <p><span class="k">💡 ایدهٔ درست:</span> ${esc(m.idea)}</p>
+      <p><span class="k">✏️ مثال:</span> ${esc(m.solved)}</p>
+    </div>`;
+  app.innerHTML = `
+  <div class="card">
+    <h2>نتیجهٔ تو، ${esc(S.student.name)}</h2>
+    <p>به ${FA(correct)} سؤال از ${FA(S.order.length)} سؤال درست جواب دادی.</p>
+    ${D.length + P.length === 0 ? '<p><span class="badge b-ok">عالی</span> هیچ بدفهمی‌ای در جواب‌هایت دیده نشد.</p>'
+      : `<p class="muted">در ادامه اشتباه‌های فکری‌ای آمده که در جواب‌هایت دیده شد. هر کدام را با دقت بخوان.</p>`}
+  </div>
+  ${D.length ? `<div class="card"><h2>بدفهمی‌های تشخیص‌داده‌شده</h2>${D.map(m => block(m, '')).join('')}</div>` : ''}
+  ${P.length ? `<div class="card"><h2>بدفهمی‌های احتمالی</h2><p class="muted">این‌ها فقط یک بار در جواب‌هایت دیده شدند؛ شاید حواس‌پرتی بوده، ولی مرورشان مفید است.</p>${P.map(m => block(m, 'warn')).join('')}</div>` : ''}
+  <div class="card"><button class="secondary" onclick="location.reload()">خروج</button></div>`;
+}
+
+viewLogin();
+</script>
+</body>
+</html>

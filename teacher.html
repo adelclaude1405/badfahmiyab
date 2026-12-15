@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>بدفهمی‌یاب — پنل معلم</title>
+<link rel="stylesheet" href="app.css">
+<style>main{max-width:1100px}</style>
+</head>
+<body>
+<header><span>🔍 بدفهمی‌یاب — پنل معلم</span><small>نقشهٔ بدفهمی‌های کلاس</small></header>
+<main id="app"></main>
+<script src="config.js"></script>
+<script src="items.js"></script>
+<script src="common.js"></script>
+<script>
+const app = document.getElementById('app');
+let ADMIN = '', DATA = null;
+
+function viewLogin(msg) {
+  app.innerHTML = `<div class="card"><h2>ورود معلم</h2>
+    <label>کد معلم</label><input id="code" type="password">
+    <div class="row"><button id="go">ورود</button></div><div class="err">${msg ? esc(msg) : ''}</div></div>`;
+  document.getElementById('go').onclick = () => { ADMIN = document.getElementById('code').value.trim(); load(); };
+}
+
+async function load() {
+  app.innerHTML = '<div class="card">در حال بارگذاری…</div>';
+  try { DATA = await api('report', { admin: ADMIN }); render(); }
+  catch (e) { viewLogin(e.message); }
+}
+
+function render(selCls, selForm) {
+  const classes = [...new Set(DATA.rows.map(r => r.cls))].sort();
+  selCls = selCls || classes[0] || ''; selForm = selForm || 'A';
+  // آخرین شرکتِ هر دانش‌آموز در این فرم
+  const last = {};
+  DATA.rows.filter(r => r.cls === selCls && r.form === selForm).forEach(r => { last[r.num] = r; });
+  const rows = Object.values(last).sort((a, b) => (+a.num) - (+b.num));
+  const n = rows.length;
+  const cnt = {}; MISCONCEPTIONS.forEach(m => cnt[m.code] = { D: 0, P: 0 });
+  rows.forEach(r => MISCONCEPTIONS.forEach(m => { const v = r.diag[m.code]; if (v) cnt[m.code][v]++; }));
+  const ranked = MISCONCEPTIONS.slice().sort((a, b) => cnt[b.code].D - cnt[a.code].D);
+
+  app.innerHTML = `
+  <div class="card">
+    <div class="row" style="margin-top:0">
+      <div style="flex:1;min-width:160px"><label>کلاس</label><select id="cls">${classes.map(c => `<option ${c === selCls ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div style="flex:1;min-width:160px"><label>آزمون</label><select id="form">
+        <option value="A" ${selForm === 'A' ? 'selected' : ''}>آزمون اول (فرم الف)</option>
+        <option value="B" ${selForm === 'B' ? 'selected' : ''}>آزمون دوم (فرم ب)</option></select></div>
+    </div>
+    <div class="row">
+      <span class="muted">آزمون فعالِ دانش‌آموزان: <b>${DATA.activeForm === 'B' ? 'فرم ب' : 'فرم الف'}</b></span>
+      <button class="secondary" id="toggle">فعال کردن ${DATA.activeForm === 'B' ? 'فرم الف' : 'فرم ب'}</button>
+    </div>
+    <p class="muted">${FA(n)} دانش‌آموز در این آزمون شرکت کرده‌اند.</p>
+  </div>
+  <div class="card"><h2>رایج‌ترین بدفهمی‌های کلاس</h2>
+    ${n ? ranked.map(m => `<div style="margin:8px 0">
+      <div style="display:flex;justify-content:space-between"><span>${esc(m.code)} — ${esc(m.title)}</span>
+      <span class="muted">${FA(cnt[m.code].D)} نفر (${FA(Math.round(cnt[m.code].D / n * 100))}٪)${cnt[m.code].P ? ` + ${FA(cnt[m.code].P)} احتمالی` : ''}</span></div>
+      <div style="background:#eee;border-radius:4px"><div class="bar" style="width:${cnt[m.code].D / n * 100}%"></div></div></div>`).join('') : '<p class="muted">هنوز داده‌ای نیست.</p>'}
+  </div>
+  <div class="card"><h2>دانش‌آموز × بدفهمی</h2>
+    <p class="muted">قرمز = تشخیص داده شد (دست‌کم دو شاهد)، زرد = احتمالی (یک شاهد).</p>
+    <div class="scroll"><table><tr><th>شماره</th><th>نام</th><th>درست</th>${MISCONCEPTIONS.map(m => `<th title="${esc(m.title)}">${esc(m.code)}</th>`).join('')}</tr>
+    ${rows.map(r => `<tr><td>${FA(r.num)}</td><td style="text-align:right">${esc(r.name)}</td><td>${FA(r.correct)}/${FA(r.total)}</td>
+      ${MISCONCEPTIONS.map(m => { const v = r.diag[m.code]; return `<td class="${v === 'D' ? 'd' : v === 'P' ? 'p' : ''}">${v === 'D' ? '●' : v === 'P' ? '○' : ''}</td>`; }).join('')}</tr>`).join('')}
+    </table></div>
+  </div>
+  ${compareCard(selCls)}`;
+  document.getElementById('cls').onchange = e => render(e.target.value, document.getElementById('form').value);
+  document.getElementById('form').onchange = e => render(document.getElementById('cls').value, e.target.value);
+  document.getElementById('toggle').onclick = async () => {
+    try { const r = await api('setForm', { admin: ADMIN, form: DATA.activeForm === 'B' ? 'A' : 'B' }); DATA.activeForm = r.activeForm; render(selCls, selForm); }
+    catch (e) { alert(e.message); }
+  };
+}
+
+// مقایسهٔ آزمون اول و دوم برای دانش‌آموزانی که در هر دو شرکت کرده‌اند
+function compareCard(cls) {
+  const A = {}, B = {};
+  DATA.rows.filter(r => r.cls === cls).forEach(r => { (r.form === 'B' ? B : A)[r.num] = r; });
+  const both = Object.keys(A).filter(k => B[k]);
+  if (!both.length) return '';
+  const lines = MISCONCEPTIONS.map(m => {
+    const a = both.filter(k => A[k].diag[m.code] === 'D').length, b = both.filter(k => B[k].diag[m.code] === 'D').length;
+    return `<tr><td style="text-align:right">${esc(m.code)} — ${esc(m.title)}</td><td>${FA(a)}</td><td>${FA(b)}</td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>مقایسهٔ آزمون اول و دوم (${FA(both.length)} دانش‌آموز)</h2>
+    <div class="scroll"><table><tr><th>بدفهمی</th><th>آزمون اول</th><th>آزمون دوم</th></tr>${lines}</table></div>
+    <p class="muted">عددها تعداد دانش‌آموزانی است که بدفهمی برایشان تشخیص داده شده.</p></div>`;
+}
+
+viewLogin();
+</script>
+</body>
+</html>
